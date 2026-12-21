@@ -19,7 +19,7 @@ st.set_page_config(
     page_title="Life Insurance Analytics | Tarificador Actuarial",
     page_icon="📊",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="collapsed"
 )
 
 st.markdown("""
@@ -265,6 +265,59 @@ def generar_grafica_primas(df_evolucion, poliza, factor_modal, etiqueta_modal, i
     return fig
 
 
+def generar_grafica_comparativa(df_a, df_b, etiqueta_a, etiqueta_b, interes_pct, eje_x="Edad"):
+    plt.rcParams["font.family"] = "sans-serif"
+    fig, ax = plt.subplots(figsize=(10.5, 5.0), dpi=120)
+    fig.patch.set_facecolor("#ffffff")
+    ax.set_facecolor("#fcfdff")
+
+    # Póliza A (tonos azules)
+    ax.plot(
+        df_a[eje_x], df_a["Prima Natural (€)"],
+        label=f"{etiqueta_a} — Prima Natural",
+        color="#1d4ed8", linewidth=2.2, marker="o", markersize=3
+    )
+    ax.plot(
+        df_a[eje_x], df_a["Prima Nivelada (€)"],
+        label=f"{etiqueta_a} — Prima Nivelada",
+        color="#1d4ed8", linewidth=2.0, linestyle="--", alpha=0.8
+    )
+
+    # Póliza B (tonos naranjas/rojos)
+    ax.plot(
+        df_b[eje_x], df_b["Prima Natural (€)"],
+        label=f"{etiqueta_b} — Prima Natural",
+        color="#dc2626", linewidth=2.2, marker="s", markersize=3
+    )
+    ax.plot(
+        df_b[eje_x], df_b["Prima Nivelada (€)"],
+        label=f"{etiqueta_b} — Prima Nivelada",
+        color="#dc2626", linewidth=2.0, linestyle="--", alpha=0.8
+    )
+
+    titulo_eje = "Edad del asegurado (años)" if eje_x == "Edad" else "Año de póliza (t)"
+    ax.set_title(
+        f"Comparativa Anual de Primas — {etiqueta_a} vs {etiqueta_b} (i = {interes_pct:.2f}%)",
+        fontsize=11.5, fontweight="bold", color="#0f172a", pad=12
+    )
+    ax.set_xlabel(titulo_eje, fontsize=10, color="#334155", labelpad=8)
+    ax.set_ylabel("Prima anual (€)", fontsize=10, color="#334155", labelpad=8)
+
+    ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda x, pos: f"{x:,.0f} €"))
+    ax.grid(True, linestyle="--", linewidth=0.6, color="#cbd5e1", alpha=0.8)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_color("#94a3b8")
+    ax.spines["bottom"].set_color("#94a3b8")
+
+    ax.legend(
+        frameon=True, facecolor="white", edgecolor="#e2e8f0",
+        fontsize=9, loc="upper left"
+    )
+    plt.tight_layout()
+    return fig
+
+
 # ============================================================
 # 3. ALMACENAMIENTO EN SESION
 # ============================================================
@@ -286,29 +339,13 @@ if "ultimo_calculo" not in st.session_state:
 
 
 # ============================================================
-# 4. BARRA LATERAL Y PROGRESO DEL FLUJO
+# 4. INDICADOR DE PROGRESO SUPERIOR
 # ============================================================
 
 n_polizas = len(st.session_state.polizas)
 tabla_lista = st.session_state.tabla_mortalidad is not None
 
-with st.sidebar:
-    st.markdown("### Panel de control")
-    st.metric("Pólizas registradas", f"{n_polizas}")
-    st.metric("Tabla de mortalidad", "Cargada" if tabla_lista else "Pendiente")
-    st.divider()
-    st.markdown("**Flujo de trabajo**")
-    st.markdown(
-        "1. Registrar datos biométricos.\n"
-        "2. Revisar o gestionar pólizas.\n"
-        "3. Subir el Excel PASEM2019.\n"
-        "4. Tarificar y exportar gráficas."
-    )
-    st.divider()
-    st.caption("Proyecto Actuarial · MVP Profesional")
-
-# Indicador horizontal de pasos
-p1, p2, p3, p4 = st.columns(4)
+p1, p2, p3, p4, p5 = st.columns(5)
 with p1:
     clase = "step-done" if n_polizas > 0 else "step-pending"
     icono = "✓" if n_polizas > 0 else "1."
@@ -325,6 +362,10 @@ with p4:
     clase = "step-done" if st.session_state.ultimo_calculo else "step-pending"
     icono = "✓" if st.session_state.ultimo_calculo else "4."
     st.markdown(f'<div class="step-card {clase}">{icono} Tarificación</div>', unsafe_allow_html=True)
+with p5:
+    clase = "step-done" if (n_polizas >= 2 and tabla_lista) else "step-pending"
+    icono = "✓" if (n_polizas >= 2 and tabla_lista) else "5."
+    st.markdown(f'<div class="step-card {clase}">{icono} Comparativa</div>', unsafe_allow_html=True)
 
 st.write("")
 
@@ -333,11 +374,12 @@ st.write("")
 # 5. INTERFAZ PRINCIPAL POR PESTANAS
 # ============================================================
 
-tab1, tab2, tab3, tab4 = st.tabs([
+tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "1. Datos Biométricos",
     "2. Pólizas Guardadas",
     "3. Tabla de Mortalidad",
-    "4. Tarificación y Gráficas"
+    "4. Tarificación y Gráficas",
+    "5. Comparativa de Pólizas"
 ])
 
 
@@ -526,7 +568,7 @@ with tab3:
 
 
 # ------------------------------------------------------------
-# TAB 4: CALCULO Y VISUALIZACION
+# TAB 4: CALCULO Y VISUALIZACION INDIVIDUAL
 # ------------------------------------------------------------
 with tab4:
     st.subheader("Cálculo de Prima Natural y Prima Nivelada")
@@ -555,7 +597,8 @@ with tab4:
                 max_value=10.0,
                 value=2.0,
                 step=0.25,
-                format="%.2f"
+                format="%.2f",
+                key="interes_individual"
             )
 
         if st.button("Calcular primas y generar gráfica", type="primary", use_container_width=True):
@@ -616,6 +659,145 @@ with tab4:
                     use_container_width=True,
                     hide_index=True
                 )
+
+
+# ------------------------------------------------------------
+# TAB 5: COMPARATIVA DE DOS POLIZAS
+# ------------------------------------------------------------
+with tab5:
+    st.subheader("Comparativa actuarial entre dos pólizas")
+    st.caption("Selecciona dos pólizas de tu cartera para comparar sus condiciones técnicas, primas y evolución temporal.")
+
+    if len(st.session_state.polizas) < 2:
+        st.warning("Necesitas guardar al menos 2 pólizas en la pestaña '1. Datos Biométricos' para realizar una comparativa.")
+    elif st.session_state.tabla_mortalidad is None:
+        st.warning("Sube el archivo Excel de mortalidad en la pestaña '3. Tabla de Mortalidad' para realizar los cálculos.")
+    else:
+        col_sel1, col_sel2, col_sel3, col_sel4 = st.columns([2, 2, 1, 1])
+        with col_sel1:
+            idx_a = st.selectbox(
+                "Póliza A",
+                st.session_state.polizas.index,
+                index=0,
+                format_func=lambda x: (
+                    f"Póliza #{x + 1} | {st.session_state.polizas.loc[x, 'sexo']} | "
+                    f"{st.session_state.polizas.loc[x, 'edad_actuarial']} años | "
+                    f"{formato_euro(st.session_state.polizas.loc[x, 'capital_asegurado'])}"
+                ),
+                key="comp_poliza_a"
+            )
+        with col_sel2:
+            idx_b = st.selectbox(
+                "Póliza B",
+                st.session_state.polizas.index,
+                index=1,
+                format_func=lambda x: (
+                    f"Póliza #{x + 1} | {st.session_state.polizas.loc[x, 'sexo']} | "
+                    f"{st.session_state.polizas.loc[x, 'edad_actuarial']} años | "
+                    f"{formato_euro(st.session_state.polizas.loc[x, 'capital_asegurado'])}"
+                ),
+                key="comp_poliza_b"
+            )
+        with col_sel3:
+            interes_comp_pct = st.number_input(
+                "Interés técnico (%)",
+                min_value=0.0,
+                max_value=10.0,
+                value=2.0,
+                step=0.25,
+                format="%.2f",
+                key="interes_comparativa"
+            )
+        with col_sel4:
+            eje_comp = st.selectbox("Eje X gráfica", ["Edad", "Año póliza (t)"])
+
+        if idx_a == idx_b:
+            st.info("Has seleccionado la misma póliza en ambos campos. Elige dos distintas para ver diferencias.")
+
+        if st.button("Generar comparativa", type="primary", use_container_width=True):
+            pol_a = st.session_state.polizas.loc[idx_a]
+            pol_b = st.session_state.polizas.loc[idx_b]
+
+            df_a, p_niv_a, p_unica_a = calcular_primas(
+                edad_inicial=pol_a["edad_actuarial"],
+                duracion=pol_a["duracion"],
+                capital=pol_a["capital_asegurado"],
+                interes_tecnico=interes_comp_pct / 100.0,
+                sexo=pol_a["sexo"],
+                tipo_de_pago=pol_a["tipo_de_pago"],
+                tabla_qx=st.session_state.tabla_mortalidad
+            )
+            df_b, p_niv_b, p_unica_b = calcular_primas(
+                edad_inicial=pol_b["edad_actuarial"],
+                duracion=pol_b["duracion"],
+                capital=pol_b["capital_asegurado"],
+                interes_tecnico=interes_comp_pct / 100.0,
+                sexo=pol_b["sexo"],
+                tipo_de_pago=pol_b["tipo_de_pago"],
+                tabla_qx=st.session_state.tabla_mortalidad
+            )
+
+            etiqueta_a = f"Póliza #{idx_a + 1}"
+            etiqueta_b = f"Póliza #{idx_b + 1}"
+
+            st.divider()
+            c1, c2, c3 = st.columns(3)
+            c1.metric(
+                f"Diferencia Prima Nivelada ({etiqueta_a} - {etiqueta_b})",
+                formato_euro(p_niv_a - p_niv_b)
+            )
+            c2.metric(
+                f"Diferencia Prima Natural Año 1",
+                formato_euro(df_a.loc[0, "Prima Natural (€)"] - df_b.loc[0, "Prima Natural (€)"])
+            )
+            c3.metric(
+                f"Diferencia Prima Única Neta",
+                formato_euro(p_unica_a - p_unica_b)
+            )
+
+            tabla_comp = pd.DataFrame({
+                "Concepto": [
+                    "Producto",
+                    "Sexo",
+                    "Edad actuarial inicial",
+                    "Duración (años)",
+                    "Capital asegurado",
+                    "Tipo de pago",
+                    "Prima Nivelada Anual",
+                    "Prima Natural Año 1",
+                    "Prima Única Neta"
+                ],
+                etiqueta_a: [
+                    pol_a["producto"],
+                    pol_a["sexo"],
+                    f"{pol_a['edad_actuarial']} años",
+                    f"{pol_a['duracion']} años",
+                    formato_euro(pol_a["capital_asegurado"]),
+                    pol_a["tipo_de_pago"],
+                    formato_euro(p_niv_a),
+                    formato_euro(df_a.loc[0, "Prima Natural (€)"]),
+                    formato_euro(p_unica_a)
+                ],
+                etiqueta_b: [
+                    pol_b["producto"],
+                    pol_b["sexo"],
+                    f"{pol_b['edad_actuarial']} años",
+                    f"{pol_b['duracion']} años",
+                    formato_euro(pol_b["capital_asegurado"]),
+                    pol_b["tipo_de_pago"],
+                    formato_euro(p_niv_b),
+                    formato_euro(df_b.loc[0, "Prima Natural (€)"]),
+                    formato_euro(p_unica_b)
+                ]
+            })
+
+            st.markdown("##### Resumen comparativo")
+            st.dataframe(tabla_comp, use_container_width=True, hide_index=True)
+
+            fig_comp = generar_grafica_comparativa(
+                df_a, df_b, etiqueta_a, etiqueta_b, interes_comp_pct, eje_x=eje_comp
+            )
+            st.pyplot(fig_comp)
 
 # Pie de página
 st.markdown(
