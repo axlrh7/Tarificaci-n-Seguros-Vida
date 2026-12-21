@@ -66,26 +66,6 @@ st.markdown("""
         font-size: 0.95rem;
         margin: 0.35rem 0 0 0;
     }
-
-    /* Tarjetas del indicador de progreso */
-    .step-card {
-        padding: 10px 14px;
-        border-radius: 8px;
-        font-size: 0.88rem;
-        font-weight: 600;
-        text-align: center;
-        border: 1px solid #e2e8f0;
-    }
-    .step-done {
-        background-color: #ecfdf5;
-        color: #065f46;
-        border-color: #6ee7b7;
-    }
-    .step-pending {
-        background-color: #f8fafc;
-        color: #64748b;
-        border-color: #cbd5e1;
-    }
     .footer-note {
         text-align: center;
         color: #94a3b8;
@@ -145,6 +125,17 @@ def cargar_tabla_mortalidad(archivo_excel):
     tabla["qx_Mujeres"] = pd.to_numeric(tabla["qx_Mujeres_1000"]) / 1000.0
     tabla["qx_Hombres"] = pd.to_numeric(tabla["qx_Hombres_1000"]) / 1000.0
     tabla = tabla.set_index("edad").sort_index()
+    return tabla
+
+
+def aplicar_recargo_seguridad(tabla_base, recargo_pct):
+    """Aplica el recargo de seguridad porcentual a las qx, acotando el máximo a 1.0 (1000 ‰)."""
+    factor = 1.0 + (recargo_pct / 100.0)
+    tabla = tabla_base.copy()
+    tabla["qx_Mujeres"] = (tabla["qx_Mujeres"] * factor).clip(upper=1.0)
+    tabla["qx_Hombres"] = (tabla["qx_Hombres"] * factor).clip(upper=1.0)
+    tabla["qx_Mujeres_1000"] = tabla["qx_Mujeres"] * 1000.0
+    tabla["qx_Hombres_1000"] = tabla["qx_Hombres"] * 1000.0
     return tabla
 
 
@@ -210,7 +201,9 @@ def formato_euro(valor):
     return f"{valor:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
-def generar_grafica_primas(df_evolucion, poliza, factor_modal, etiqueta_modal, interes_pct, num_poliza):
+def generar_grafica_primas(
+    df_evolucion, poliza, factor_modal, etiqueta_modal, interes_pct, recargo_pct, num_poliza
+):
     plt.rcParams["font.family"] = "sans-serif"
     fig, ax = plt.subplots(figsize=(10.5, 4.8), dpi=120)
     fig.patch.set_facecolor("#ffffff")
@@ -244,8 +237,8 @@ def generar_grafica_primas(df_evolucion, poliza, factor_modal, etiqueta_modal, i
     ax.set_title(
         f"Evolución de Primas ({etiqueta_modal.capitalize()}) — Póliza #{num_poliza}\n"
         f"{poliza['producto']} | {poliza['sexo']} | Edad inicial: {poliza['edad_actuarial']} años | "
-        f"Capital: {formato_euro(poliza['capital_asegurado'])} | i = {interes_pct:.2f}%",
-        fontsize=11, fontweight="bold", color="#0f172a", pad=12
+        f"Capital: {formato_euro(poliza['capital_asegurado'])} | i = {interes_pct:.2f}% | Recargo = {recargo_pct:.2f}%",
+        fontsize=10.5, fontweight="bold", color="#0f172a", pad=12
     )
     ax.set_xlabel("Edad del asegurado (años)", fontsize=10, color="#334155", labelpad=8)
     ax.set_ylabel(f"Importe {etiqueta_modal} (€)", fontsize=10, color="#334155", labelpad=8)
@@ -265,13 +258,14 @@ def generar_grafica_primas(df_evolucion, poliza, factor_modal, etiqueta_modal, i
     return fig
 
 
-def generar_grafica_comparativa(df_a, df_b, etiqueta_a, etiqueta_b, interes_pct, eje_x="Edad"):
+def generar_grafica_comparativa(
+    df_a, df_b, etiqueta_a, etiqueta_b, interes_pct, recargo_pct, eje_x="Edad"
+):
     plt.rcParams["font.family"] = "sans-serif"
     fig, ax = plt.subplots(figsize=(10.5, 5.0), dpi=120)
     fig.patch.set_facecolor("#ffffff")
     ax.set_facecolor("#fcfdff")
 
-    # Póliza A (tonos azules)
     ax.plot(
         df_a[eje_x], df_a["Prima Natural (€)"],
         label=f"{etiqueta_a} — Prima Natural",
@@ -283,7 +277,6 @@ def generar_grafica_comparativa(df_a, df_b, etiqueta_a, etiqueta_b, interes_pct,
         color="#1d4ed8", linewidth=2.0, linestyle="--", alpha=0.8
     )
 
-    # Póliza B (tonos naranjas/rojos)
     ax.plot(
         df_b[eje_x], df_b["Prima Natural (€)"],
         label=f"{etiqueta_b} — Prima Natural",
@@ -297,8 +290,9 @@ def generar_grafica_comparativa(df_a, df_b, etiqueta_a, etiqueta_b, interes_pct,
 
     titulo_eje = "Edad del asegurado (años)" if eje_x == "Edad" else "Año de póliza (t)"
     ax.set_title(
-        f"Comparativa Anual de Primas — {etiqueta_a} vs {etiqueta_b} (i = {interes_pct:.2f}%)",
-        fontsize=11.5, fontweight="bold", color="#0f172a", pad=12
+        f"Comparativa Anual de Primas — {etiqueta_a} vs {etiqueta_b}\n"
+        f"i = {interes_pct:.2f}% | Recargo de seguridad = {recargo_pct:.2f}%",
+        fontsize=11, fontweight="bold", color="#0f172a", pad=12
     )
     ax.set_xlabel(titulo_eje, fontsize=10, color="#334155", labelpad=8)
     ax.set_ylabel("Prima anual (€)", fontsize=10, color="#334155", labelpad=8)
@@ -331,47 +325,18 @@ columnas = [
 if "polizas" not in st.session_state:
     st.session_state.polizas = pd.DataFrame(columns=columnas)
 
+if "tabla_mortalidad_base" not in st.session_state:
+    st.session_state.tabla_mortalidad_base = None
+
 if "tabla_mortalidad" not in st.session_state:
     st.session_state.tabla_mortalidad = None
 
-if "ultimo_calculo" not in st.session_state:
-    st.session_state.ultimo_calculo = False
+if "recargo_seguridad" not in st.session_state:
+    st.session_state.recargo_seguridad = 0.0
 
 
 # ============================================================
-# 4. INDICADOR DE PROGRESO SUPERIOR
-# ============================================================
-
-n_polizas = len(st.session_state.polizas)
-tabla_lista = st.session_state.tabla_mortalidad is not None
-
-p1, p2, p3, p4, p5 = st.columns(5)
-with p1:
-    clase = "step-done" if n_polizas > 0 else "step-pending"
-    icono = "✓" if n_polizas > 0 else "1."
-    st.markdown(f'<div class="step-card {clase}">{icono} Datos biométricos</div>', unsafe_allow_html=True)
-with p2:
-    clase = "step-done" if n_polizas > 0 else "step-pending"
-    icono = "✓" if n_polizas > 0 else "2."
-    st.markdown(f'<div class="step-card {clase}">{icono} Pólizas ({n_polizas})</div>', unsafe_allow_html=True)
-with p3:
-    clase = "step-done" if tabla_lista else "step-pending"
-    icono = "✓" if tabla_lista else "3."
-    st.markdown(f'<div class="step-card {clase}">{icono} Tabla mortalidad</div>', unsafe_allow_html=True)
-with p4:
-    clase = "step-done" if st.session_state.ultimo_calculo else "step-pending"
-    icono = "✓" if st.session_state.ultimo_calculo else "4."
-    st.markdown(f'<div class="step-card {clase}">{icono} Tarificación</div>', unsafe_allow_html=True)
-with p5:
-    clase = "step-done" if (n_polizas >= 2 and tabla_lista) else "step-pending"
-    icono = "✓" if (n_polizas >= 2 and tabla_lista) else "5."
-    st.markdown(f'<div class="step-card {clase}">{icono} Comparativa</div>', unsafe_allow_html=True)
-
-st.write("")
-
-
-# ============================================================
-# 5. INTERFAZ PRINCIPAL POR PESTANAS
+# 4. INTERFAZ PRINCIPAL POR PESTANAS
 # ============================================================
 
 tab1, tab2, tab3, tab4, tab5 = st.tabs([
@@ -538,27 +503,53 @@ with tab2:
 
 
 # ------------------------------------------------------------
-# TAB 3: CARGA DE TABLA DE MORTALIDAD
+# TAB 3: CARGA DE TABLA DE MORTALIDAD + RECARGO DE SEGURIDAD
 # ------------------------------------------------------------
 with tab3:
     st.subheader("Carga de tablas de mortalidad")
     st.caption("Sube el archivo Excel oficial con la hoja 'Anexo 1.2 y Anexo 1.3' (PASEM2019_General_2ndo.orden).")
 
-    archivo_subido = st.file_uploader(
-        "Seleccionar archivo Excel (.xlsx / .xls)",
-        type=["xlsx", "xls"]
-    )
+    col_up, col_rec = st.columns([2, 1])
+    with col_up:
+        archivo_subido = st.file_uploader(
+            "Seleccionar archivo Excel (.xlsx / .xls)",
+            type=["xlsx", "xls"]
+        )
+    with col_rec:
+        recargo_seguridad = st.number_input(
+            "Recargo de seguridad (%)",
+            min_value=0.0,
+            max_value=100.0,
+            value=st.session_state.recargo_seguridad,
+            step=1.0,
+            format="%.2f",
+            help="Incremento porcentual aplicado a qx: qx_recargada = min(qx × (1 + recargo), 1)."
+        )
+        st.session_state.recargo_seguridad = recargo_seguridad
 
     if archivo_subido is not None:
         try:
-            st.session_state.tabla_mortalidad = cargar_tabla_mortalidad(archivo_subido)
+            st.session_state.tabla_mortalidad_base = cargar_tabla_mortalidad(archivo_subido)
             st.success(f"Archivo '{archivo_subido.name}' cargado y procesado correctamente.")
         except Exception as e:
             st.error(f"Error al leer el archivo Excel: {e}")
 
-    if st.session_state.tabla_mortalidad is not None:
-        tabla_prev = st.session_state.tabla_mortalidad[["qx_Mujeres_1000", "qx_Hombres_1000"]].copy()
-        tabla_prev.columns = ["qx Mujeres (‰)", "qx Hombres (‰)"]
+    if st.session_state.tabla_mortalidad_base is not None:
+        st.session_state.tabla_mortalidad = aplicar_recargo_seguridad(
+            st.session_state.tabla_mortalidad_base,
+            st.session_state.recargo_seguridad
+        )
+
+        m_rec1, m_rec2 = st.columns(2)
+        m_rec1.metric("Recargo de seguridad aplicado", f"{st.session_state.recargo_seguridad:.2f} %")
+        m_rec2.metric("Factor multiplicador qx", f"{1.0 + st.session_state.recargo_seguridad / 100.0:.4f}")
+
+        tabla_prev = pd.DataFrame({
+            "qx Mujeres base (‰)": st.session_state.tabla_mortalidad_base["qx_Mujeres_1000"],
+            "qx Mujeres recargada (‰)": st.session_state.tabla_mortalidad["qx_Mujeres_1000"],
+            "qx Hombres base (‰)": st.session_state.tabla_mortalidad_base["qx_Hombres_1000"],
+            "qx Hombres recargada (‰)": st.session_state.tabla_mortalidad["qx_Hombres_1000"],
+        })
 
         st.markdown("##### Vista previa (primeras 20 edades)")
         st.dataframe(
@@ -602,7 +593,6 @@ with tab4:
             )
 
         if st.button("Calcular primas y generar gráfica", type="primary", use_container_width=True):
-            st.session_state.ultimo_calculo = True
             poliza = st.session_state.polizas.loc[indice_calcular]
 
             df_evolucion, prima_niv_anual, prima_unica = calcular_primas(
@@ -635,7 +625,8 @@ with tab4:
 
             fig = generar_grafica_primas(
                 df_evolucion, poliza, factor_modal,
-                etiqueta_modal, interes_tecnico_pct, indice_calcular + 1
+                etiqueta_modal, interes_tecnico_pct,
+                st.session_state.recargo_seguridad, indice_calcular + 1
             )
             st.pyplot(fig)
 
@@ -747,11 +738,11 @@ with tab5:
                 formato_euro(p_niv_a - p_niv_b)
             )
             c2.metric(
-                f"Diferencia Prima Natural Año 1",
+                "Diferencia Prima Natural Año 1",
                 formato_euro(df_a.loc[0, "Prima Natural (€)"] - df_b.loc[0, "Prima Natural (€)"])
             )
             c3.metric(
-                f"Diferencia Prima Única Neta",
+                "Diferencia Prima Única Neta",
                 formato_euro(p_unica_a - p_unica_b)
             )
 
@@ -763,6 +754,7 @@ with tab5:
                     "Duración (años)",
                     "Capital asegurado",
                     "Tipo de pago",
+                    "Recargo de seguridad",
                     "Prima Nivelada Anual",
                     "Prima Natural Año 1",
                     "Prima Única Neta"
@@ -774,6 +766,7 @@ with tab5:
                     f"{pol_a['duracion']} años",
                     formato_euro(pol_a["capital_asegurado"]),
                     pol_a["tipo_de_pago"],
+                    f"{st.session_state.recargo_seguridad:.2f} %",
                     formato_euro(p_niv_a),
                     formato_euro(df_a.loc[0, "Prima Natural (€)"]),
                     formato_euro(p_unica_a)
@@ -785,6 +778,7 @@ with tab5:
                     f"{pol_b['duracion']} años",
                     formato_euro(pol_b["capital_asegurado"]),
                     pol_b["tipo_de_pago"],
+                    f"{st.session_state.recargo_seguridad:.2f} %",
                     formato_euro(p_niv_b),
                     formato_euro(df_b.loc[0, "Prima Natural (€)"]),
                     formato_euro(p_unica_b)
@@ -795,7 +789,9 @@ with tab5:
             st.dataframe(tabla_comp, use_container_width=True, hide_index=True)
 
             fig_comp = generar_grafica_comparativa(
-                df_a, df_b, etiqueta_a, etiqueta_b, interes_comp_pct, eje_x=eje_comp
+                df_a, df_b, etiqueta_a, etiqueta_b,
+                interes_comp_pct, st.session_state.recargo_seguridad,
+                eje_x=eje_comp
             )
             st.pyplot(fig_comp)
 
