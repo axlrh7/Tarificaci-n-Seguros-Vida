@@ -148,7 +148,7 @@ def calcular_primas(
     tipo_de_pago,
     tabla_qx
 ):
-    """Calcula prima natural, prima nivelada y cuadro de evolución anual."""
+    """Calcula prima natural, prima nivelada, reserva matemática y cuadro de evolución anual."""
     col_qx = "qx_Mujeres" if sexo == "Mujeres" else "qx_Hombres"
     edad_max = int(tabla_qx.index.max())
     n = min(int(duracion), edad_max - int(edad_inicial) + 1)
@@ -184,6 +184,22 @@ def calcular_primas(
     suma_renta = sum(va_renta_vals)
     prima_nivelada = suma_prest / suma_renta if suma_renta > 0 else 0.0
 
+    # Cálculo de la Reserva Matemática (V_t) al final de cada año t
+    reservas_vals = []
+    reserva_actual = 0.0
+    for t in range(n):
+        qx = qx_vals[t]
+        px = 1.0 - qx
+
+        if tipo_de_pago == "Prepagable":
+            fondo = (reserva_actual + prima_nivelada) * (1.0 + interes_tecnico)
+        else:
+            fondo = reserva_actual * (1.0 + interes_tecnico) + prima_nivelada
+
+        reserva_fin = (fondo - qx * capital) / px if px > 0 else 0.0
+        reserva_actual = max(reserva_fin, 0.0)
+        reservas_vals.append(reserva_actual)
+
     df_resultado = pd.DataFrame({
         "Año póliza (t)": np.arange(1, n + 1),
         "Edad": edades,
@@ -192,6 +208,7 @@ def calcular_primas(
         "Prima Natural (€)": prima_natural_vals,
         "Prima Nivelada (€)": [prima_nivelada] * n,
         "Diferencia (Nivelada - Natural)": [prima_nivelada - p for p in prima_natural_vals],
+        "Reserva Matemática (€)": reservas_vals,
     })
 
     return df_resultado, prima_nivelada, suma_prest
@@ -258,6 +275,42 @@ def generar_grafica_primas(
     return fig
 
 
+def generar_grafica_reserva(df_evolucion, poliza, num_poliza):
+    """Gráfico adicional (Pestaña 4): Evolución de la Reserva Matemática (Vt)."""
+    plt.rcParams["font.family"] = "sans-serif"
+    fig, ax = plt.subplots(figsize=(10.5, 4.2), dpi=120)
+    fig.patch.set_facecolor("#ffffff")
+    ax.set_facecolor("#fcfdff")
+
+    edades = df_evolucion["Edad"]
+    reserva = df_evolucion["Reserva Matemática (€)"]
+
+    ax.plot(
+        edades, reserva,
+        color="#0f766e", linewidth=2.5, marker="o", markersize=3.5,
+        label="Reserva Matemática ($V_t$)"
+    )
+    ax.fill_between(edades, 0, reserva, color="#14b8a6", alpha=0.16)
+
+    ax.set_title(
+        f"Evolución de la Reserva Matemática — Póliza #{num_poliza}\n"
+        f"Fondo acumulado para financiar el riesgo futuro ({poliza['producto']}, {poliza['sexo']})",
+        fontsize=10.5, fontweight="bold", color="#0f172a", pad=12
+    )
+    ax.set_xlabel("Edad del asegurado (años)", fontsize=10, color="#334155", labelpad=8)
+    ax.set_ylabel("Reserva acumulada (€)", fontsize=10, color="#334155", labelpad=8)
+
+    ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda x, pos: f"{x:,.0f} €"))
+    ax.grid(True, linestyle="--", linewidth=0.6, color="#cbd5e1", alpha=0.8)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_color("#94a3b8")
+    ax.spines["bottom"].set_color("#94a3b8")
+    ax.legend(frameon=True, facecolor="white", edgecolor="#e2e8f0", fontsize=9, loc="upper right")
+    plt.tight_layout()
+    return fig
+
+
 def generar_grafica_comparativa(
     df_a, df_b, etiqueta_a, etiqueta_b, interes_pct, recargo_pct, eje_x="Edad"
 ):
@@ -308,6 +361,44 @@ def generar_grafica_comparativa(
         frameon=True, facecolor="white", edgecolor="#e2e8f0",
         fontsize=9, loc="upper left"
     )
+    plt.tight_layout()
+    return fig
+
+
+def generar_grafica_supervivencia(df_a, df_b, etiqueta_a, etiqueta_b, eje_x="Edad"):
+    """Gráfico adicional (Pestaña 5): Comparativa de Curvas de Supervivencia (tpx)."""
+    plt.rcParams["font.family"] = "sans-serif"
+    fig, ax = plt.subplots(figsize=(10.5, 4.2), dpi=120)
+    fig.patch.set_facecolor("#ffffff")
+    ax.set_facecolor("#fcfdff")
+
+    ax.plot(
+        df_a[eje_x], df_a["tpx (supervivencia)"] * 100.0,
+        color="#1d4ed8", linewidth=2.4, marker="o", markersize=3,
+        label=f"{etiqueta_a} — Supervivencia (%)"
+    )
+    ax.plot(
+        df_b[eje_x], df_b["tpx (supervivencia)"] * 100.0,
+        color="#dc2626", linewidth=2.4, marker="s", markersize=3,
+        label=f"{etiqueta_b} — Supervivencia (%)"
+    )
+
+    titulo_eje = "Edad del asegurado (años)" if eje_x == "Edad" else "Año de póliza (t)"
+    ax.set_title(
+        f"Curva de Supervivencia Acumulada ($_{{t}}p_x$) — {etiqueta_a} vs {etiqueta_b}",
+        fontsize=11, fontweight="bold", color="#0f172a", pad=12
+    )
+    ax.set_xlabel(titulo_eje, fontsize=10, color="#334155", labelpad=8)
+    ax.set_ylabel("Probabilidad de supervivencia (%)", fontsize=10, color="#334155", labelpad=8)
+    ax.set_ylim(0, 105)
+
+    ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda x, pos: f"{x:.0f}%"))
+    ax.grid(True, linestyle="--", linewidth=0.6, color="#cbd5e1", alpha=0.8)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_color("#94a3b8")
+    ax.spines["bottom"].set_color("#94a3b8")
+    ax.legend(frameon=True, facecolor="white", edgecolor="#e2e8f0", fontsize=9, loc="lower left")
     plt.tight_layout()
     return fig
 
@@ -562,7 +653,7 @@ with tab3:
 # TAB 4: CALCULO Y VISUALIZACION INDIVIDUAL
 # ------------------------------------------------------------
 with tab4:
-    st.subheader("Cálculo de Prima Natural y Prima Nivelada")
+    st.subheader("Cálculo de Prima Natural, Prima Nivelada y Reserva Matemática")
 
     if st.session_state.polizas.empty:
         st.warning("Primero guarda al menos una póliza en la pestaña '1. Datos Biométricos'.")
@@ -592,7 +683,7 @@ with tab4:
                 key="interes_individual"
             )
 
-        if st.button("Calcular primas y generar gráfica", type="primary", use_container_width=True):
+        if st.button("Calcular primas y generar gráficas", type="primary", use_container_width=True):
             poliza = st.session_state.polizas.loc[indice_calcular]
 
             df_evolucion, prima_niv_anual, prima_unica = calcular_primas(
@@ -630,6 +721,9 @@ with tab4:
             )
             st.pyplot(fig)
 
+            fig_reserva = generar_grafica_reserva(df_evolucion, poliza, indice_calcular + 1)
+            st.pyplot(fig_reserva)
+
             csv_datos = df_evolucion.to_csv(index=False).encode("utf-8")
             st.download_button(
                 label="Descargar cuadro actuarial (CSV)",
@@ -646,6 +740,7 @@ with tab4:
                         "Prima Natural (€)": "{:,.2f} €",
                         "Prima Nivelada (€)": "{:,.2f} €",
                         "Diferencia (Nivelada - Natural)": "{:,.2f} €",
+                        "Reserva Matemática (€)": "{:,.2f} €",
                     }),
                     use_container_width=True,
                     hide_index=True
@@ -657,7 +752,7 @@ with tab4:
 # ------------------------------------------------------------
 with tab5:
     st.subheader("Comparativa actuarial entre dos pólizas")
-    st.caption("Selecciona dos pólizas de tu cartera para comparar sus condiciones técnicas, primas y evolución temporal.")
+    st.caption("Selecciona dos pólizas de tu cartera para comparar sus condiciones técnicas, primas, evolución temporal y curvas de supervivencia.")
 
     if len(st.session_state.polizas) < 2:
         st.warning("Necesitas guardar al menos 2 pólizas en la pestaña '1. Datos Biométricos' para realizar una comparativa.")
@@ -794,6 +889,11 @@ with tab5:
                 eje_x=eje_comp
             )
             st.pyplot(fig_comp)
+
+            fig_sup = generar_grafica_supervivencia(
+                df_a, df_b, etiqueta_a, etiqueta_b, eje_x=eje_comp
+            )
+            st.pyplot(fig_sup)
 
 # Pie de página
 st.markdown(
